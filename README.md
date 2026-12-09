@@ -11,7 +11,7 @@ Get the Apple Silicon build from [GitHub Releases](../../releases/latest), or bu
 open 'dist/UYT Music.app'
 ```
 
-The release is ad-hoc signed and is not notarized by Apple.
+The v1.5.0 download uses an ad-hoc signature. Future release builds follow the [Apple Developer ID release process](RELEASING.md).
 
 ## Playback and settings
 

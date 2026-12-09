@@ -9,7 +9,7 @@ struct NativeCatalogView: View {
 
     private var collections: [CatalogItem] { items.filter { !$0.isSong } }
     private var featuredCollections: [CatalogItem] {
-        let withArtwork = collections.filter { $0.artwork != nil }
+        let withArtwork = collections.filter { $0.trustedArtwork != nil }
         return withArtwork.isEmpty ? Array(collections.prefix(5)) : Array(withArtwork.prefix(10))
     }
     private var songs: [CatalogItem] { items.filter(\.isSong) }
@@ -79,7 +79,7 @@ struct NativeCatalogView: View {
     private func collectionButton(_ item: CatalogItem) -> some View {
         Button { open(item) } label: {
             VStack(alignment: .leading, spacing: 8) {
-                CatalogArtwork(url: item.artwork, symbol: "square.stack")
+                CatalogArtwork(url: item.trustedArtwork, symbol: "square.stack")
                     .aspectRatio(1, contentMode: .fit)
                     .clipShape(.rect(cornerRadius: 12))
                 Text(item.title)
@@ -99,7 +99,7 @@ struct NativeCatalogView: View {
                 ForEach(songs) { item in
                     Button { open(item) } label: {
                         HStack(spacing: 13) {
-                            CatalogArtwork(url: item.artwork, symbol: "music.note")
+                            CatalogArtwork(url: item.trustedArtwork, symbol: "music.note")
                                 .frame(width: 42, height: 42)
                                 .clipShape(.rect(cornerRadius: 7))
                             VStack(alignment: .leading, spacing: 3) {

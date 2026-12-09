@@ -112,7 +112,7 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         applyFilter()
         guard !initialNavigationPending else { return }
         Task {
-            if !enabled, webView.url?.host == Self.home.host {
+            if !enabled, WebTrust.isMusic(webView.url) {
                 _ = try? await script("globalThis.stopUYTAdFilter?.();")
             }
             reload()
@@ -141,7 +141,7 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard let target = url.url else { return }
         if webView.url == target { return }
         Task {
-            if webView.url?.host == Self.home.host, !loading,
+            if WebTrust.isMusic(webView.url), !loading,
                let clicked = try? await script(Self.followLink, arguments: ["target": target.absoluteString]) as? Bool,
                clicked { return }
             load(target)
@@ -172,7 +172,7 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func openCatalogItem(_ item: CatalogItem) {
-        guard item.url.scheme == "https", item.url.host == Self.home.host else { return }
+        guard WebTrust.isMusic(item.url) else { return }
         Task {
             if let clicked = try? await script(Self.followLink, arguments: ["target": item.url.absoluteString]) as? Bool,
                clicked { return }
@@ -226,7 +226,7 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         canGoBack = webView.canGoBack
         canGoForward = webView.canGoForward
         guard !loading else { return }
-        guard currentURL?.host == Self.home.host else {
+        guard WebTrust.isMusic(currentURL) else {
             if playback != Playback() { playback = Playback() }
             return
         }
@@ -250,7 +250,7 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func openAudioQualitySettings() async -> AudioQualitySettingsResult {
-        guard !loading, webView.url?.host == Self.home.host,
+        guard !loading, WebTrust.isMusic(webView.url),
               let status = (try? await script(Self.openQualitySettings)) as? String,
               let result = AudioQualitySettingsResult(rawValue: status) else { return .unavailable }
         if result == .opened { showService = true }
@@ -320,7 +320,7 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     func toggleMute() { control("media.muted = !media.muted;") }
 
     private func control(_ code: String, arguments: [String: Any] = [:]) {
-        guard pageError == nil, !loading, webView.url?.host == Self.home.host else { return }
+        guard pageError == nil, !loading, WebTrust.isMusic(webView.url) else { return }
         Task {
             _ = try? await script(Self.mediaSelectors + "if (!media) return;\n" + code,
                                   arguments: arguments)
@@ -329,7 +329,10 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func script(_ code: String, arguments: [String: Any] = [:]) async throws -> Any? {
-        try await webView.callAsyncJavaScript(code, arguments: arguments, in: nil, contentWorld: Self.world)
+        try await webView.callAsyncJavaScript(
+            "if (location.origin !== 'https://music.youtube.com') return null;\n" + code,
+            arguments: arguments, in: nil, contentWorld: Self.world
+        )
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -345,12 +348,15 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         currentURL = webView.url
         guard let currentURL else { return }
         lastRequestedURL = currentURL
-        guard Self.isSignInRedirect(currentURL) else { return }
+        guard WebTrust.isSignInRedirect(currentURL) else { return }
         signInRecovery = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(4)) }
             catch { return }
             guard let self, webView.url == currentURL, !webView.isLoading else { return }
-            let blank = (try? await self.script("return !document.body?.innerText.trim();")) as? Bool
+            let blank = (try? await webView.callAsyncJavaScript(
+                "return !document.body?.innerText.trim();",
+                arguments: [:], in: nil, contentWorld: Self.world
+            )) as? Bool
             guard blank == true, !Task.isCancelled, webView.url == currentURL, !webView.isLoading else { return }
             self.pageError = "Google sign-in didn’t return to YouTube Music. Go back to Music and try signing in again if needed."
         }
@@ -378,48 +384,54 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         pageError = error.localizedDescription
     }
 
-    private static func isSignInRedirect(_ url: URL) -> Bool {
-        switch url.host {
-        case "accounts.google.com": url.path == "/ServiceLogin"
-        case "accounts.youtube.com": ["/SetSID", "/accounts/SetSID"].contains(url.path)
-        case "www.youtube.com": url.path == "/signin"
-        default: false
-        }
-    }
-
-    private func isInternal(_ url: URL) -> Bool {
-        guard url.scheme == "https", let host = url.host else { return false }
-        switch host {
-        case "music.youtube.com", "accounts.google.com", "consent.google.com", "consent.youtube.com":
-            return true
-        case "accounts.youtube.com":
-            // This first-party redirect establishes the YouTube session before returning to Music.
-            return Self.isSignInRedirect(url)
-        case "www.youtube.com":
-            // Google Sign-In returns through this first-party endpoint before loading Music.
-            return url.path == "/signin" && URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                .queryItems?.contains(URLQueryItem(name: "action_handle_signin", value: "true")) == true
-        default:
-            return false
-        }
-    }
-
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        guard let url = action.request.url else { decisionHandler(.cancel); return }
-        if action.targetFrame?.isMainFrame == false || isInternal(url) {
+        guard let url = action.request.url, !action.shouldPerformDownload else {
+            decisionHandler(.cancel)
+            return
+        }
+        if action.targetFrame?.isMainFrame == false {
+            decisionHandler(WebTrust.allowsFrame(url) ? .allow : .cancel)
+            return
+        }
+        if WebTrust.allowsPage(url),
+           action.targetFrame != nil || action.sourceFrame.isMainFrame {
             decisionHandler(.allow)
             return
         }
-        if action.navigationType == .linkActivated, ["https", "http"].contains(url.scheme) {
+        if action.navigationType == .linkActivated, action.sourceFrame.isMainFrame,
+           WebTrust.isMusic(action.sourceFrame.request.url), WebTrust.secureHost(url) != nil {
             NSWorkspace.shared.open(url)
         }
         decisionHandler(.cancel)
     }
 
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        guard let url = response.response.url, response.canShowMIMEType,
+              response.isForMainFrame ? WebTrust.allowsPage(url) : WebTrust.allowsFrame(url) else {
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                 decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        decisionHandler(.deny)
+    }
+
+    @available(macOS 27.0, *)
+    func webView(_ webView: WKWebView, requestGeolocationPermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        decisionHandler(.deny)
+    }
+
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = action.request.url, isInternal(url) { load(action.request) }
+        if action.sourceFrame.isMainFrame, !action.shouldPerformDownload,
+           let url = action.request.url, WebTrust.allowsPage(url) { load(action.request) }
         return nil
     }
 

@@ -1,0 +1,83 @@
+name: Apple-notarized macOS release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify release tag and source
+        run: |
+          test "$(git rev-parse HEAD)" = "$(git rev-parse refs/remotes/origin/main)"
+          version="$(plutil -extract CFBundleShortVersionString raw scripts/Info.plist)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$GITHUB_REF_NAME" = "v$version"
+          ./scripts/check-release.sh
+
+  release:
+    needs: verify
+    runs-on: macos-26
+    timeout-minutes: 40
+    environment: apple-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Sign, notarize, staple, and verify
+        env:
+          SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          : "${SIGNING_IDENTITY:?Configure APPLE_SIGNING_IDENTITY in apple-release}"
+          : "${APPLE_CERTIFICATE_P12_BASE64:?Configure the Developer ID certificate}"
+          : "${APPLE_CERTIFICATE_PASSWORD:?Configure the certificate password}"
+          : "${APPLE_NOTARY_KEY_BASE64:?Configure the Apple notary key}"
+          umask 077
+          scratch="$(mktemp -d)"
+          keychain="$scratch/release.keychain-db"
+          keychain_password="$(openssl rand -hex 24)"
+          echo "::add-mask::$keychain_password"
+          trap 'security delete-keychain "$keychain" >/dev/null 2>&1 || true; rm -rf "$scratch"' EXIT
+          printf '%s' "$APPLE_CERTIFICATE_P12_BASE64" | base64 -D > "$scratch/developer-id.p12"
+          printf '%s' "$APPLE_NOTARY_KEY_BASE64" | base64 -D > "$scratch/AuthKey.p8"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$scratch/developer-id.p12" -P "$APPLE_CERTIFICATE_PASSWORD" -k "$keychain" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain"
+          export SIGNING_KEYCHAIN="$keychain"
+          export APPLE_NOTARY_KEY_PATH="$scratch/AuthKey.p8"
+          ./scripts/build-app.sh
+          archive="dist/UYT-Music-${GITHUB_REF_NAME#v}-macOS-arm64.zip"
+          ./scripts/notarize-app.sh 'dist/UYT Music.app' "$archive"
+          (cd dist && shasum -a 256 "${archive##*/}" > "${archive##*/}.sha256")
+      - name: Publish only the verified archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive="dist/UYT-Music-${GITHUB_REF_NAME#v}-macOS-arm64.zip"
+          test -s "$archive"
+          test -s "$archive.sha256"
+          gh release create "$GITHUB_REF_NAME" "$archive" "$archive.sha256" --verify-tag \
+            --title "UYT Music ${GITHUB_REF_NAME#v}" --generate-notes

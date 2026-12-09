@@ -9,6 +9,16 @@ swiftc -O -parse-as-library \
     -target "$(uname -m)-apple-macosx14.0" \
     Sources/UYTMusic/*.swift -o "$app/Contents/MacOS/UYTMusic"
 cp scripts/Info.plist "$app/Contents/Info.plist"
-codesign --force --sign - "$app"
+if [[ -n "${SIGNING_IDENTITY:-}" ]]; then
+    [[ "$SIGNING_IDENTITY" == "Developer ID Application: "* ]] || {
+        echo "Release signing requires a Developer ID Application identity." >&2
+        exit 1
+    }
+    signing_options=(--force --options runtime --timestamp --sign "$SIGNING_IDENTITY")
+    if [[ -n "${SIGNING_KEYCHAIN:-}" ]]; then signing_options+=(--keychain "$SIGNING_KEYCHAIN"); fi
+    codesign "${signing_options[@]}" "$app"
+else
+    codesign --force --sign - "$app"
+fi
 codesign --verify --strict "$app"
 printf '%s\n' "$app"

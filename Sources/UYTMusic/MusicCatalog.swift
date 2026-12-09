@@ -4,7 +4,12 @@ struct CatalogItem: Identifiable, Codable, Equatable {
     let url: URL
     let title: String
     let subtitle: String
-    let artwork: URL?
+    private let artwork: URL?
+
+    var trustedArtwork: URL? {
+        guard let artwork, WebTrust.allowsArtwork(artwork) else { return nil }
+        return artwork
+    }
 
     var id: URL { url }
     var isSong: Bool { url.path == "/watch" }
@@ -31,7 +36,7 @@ enum MusicCatalog {
             const url = new URL(source, location.href);
             return url.protocol === "https:" ? url.href : null;
         };
-        const clean = text => (text || "").replace(/\s+/g, " ").trim();
+        const clean = text => (text || "").replace(/\s+/g, " ").trim().slice(0, 500);
         const items = new Map();
         for (const link of root.querySelectorAll("a[href]")) {
             if (items.size >= 120) break;
