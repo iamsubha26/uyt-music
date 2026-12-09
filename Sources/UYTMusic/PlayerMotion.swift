@@ -21,14 +21,14 @@ struct SpringButtonStyle: ButtonStyle {
 struct ExpandedVisualizer: View {
     let playback: Playback
     let audioMeter: AudioWaveMeter
-    let sync: () -> Void
+    let enableAudioResponse: () -> Void
+    let usePlaybackSync: () -> Void
     let syncing: Bool
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             TransportVisualizer(
-                playing: syncing && playback.playing && !playback.muted && playback.volume > 0,
-                meter: audioMeter, expanded: true
+                playback: playback, audioMeter: syncing ? audioMeter : nil, expanded: true
             )
             VStack(alignment: .leading, spacing: 5) {
                 Text(playback.title.isEmpty ? "Nothing playing" : playback.title)
@@ -40,22 +40,33 @@ struct ExpandedVisualizer: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
-                if !syncing || audioMeter.state == .unavailable {
-                    Button(syncing ? "Retry Audio Sync" : "Enable Audio Sync", action: sync)
-                        .font(.callout.weight(.medium))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .modifier(TransportGlass(shape: Capsule(), interactive: true))
-                        .padding(.top, 8)
+                Menu {
+                    Button("Playback Sync", action: usePlaybackSync)
+                    Button(audioMeter.state == .unavailable ? "Retry Audio Response" : "Audio Response (Requires Permission)",
+                           action: enableAudioResponse)
+                } label: {
+                    Label(syncing && audioMeter.state == .listening ? "Audio Response" : "Playback Sync",
+                          systemImage: "waveform")
                 }
-                if audioMeter.state == .unavailable {
-                    Text("Allow UYT Music in System Settings → Privacy & Security → Screen & System Audio Recording.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .padding(.top, 8)
+                Text(modeDescription)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             .padding(34)
         }
         .clipped()
+    }
+
+    private var modeDescription: String {
+        guard syncing else { return "Follows the song’s position. No permissions needed." }
+        switch audioMeter.state {
+        case .idle: return "Play a song to start optional audio analysis."
+        case .connecting: return "Waiting for audio access. Playback Sync is active."
+        case .listening: return "Responds to UYT Music’s sound when audio samples are available."
+        case .unavailable: return "Audio access is unavailable. Playback Sync is active."
+        }
     }
 }

@@ -16,7 +16,7 @@ The v1.5.0 download uses an ad-hoc signature. Future release builds follow the [
 ## Playback and settings
 
 - Browse with **Listen Now**, **Explore**, and **Library**, or press **Command-L** to search. Press **Command-Shift-P** to toggle playback.
-- Click the waveform or press **Command-Shift-V** to open the full-window visualizer. Choose **Enable Audio Sync** to let the waves react to playback, then grant macOS capture permission. The app measures its own audio stream without recording video, microphone input, or audio files.
+- Click the waveform or press **Command-Shift-V** to open the full-window visualizer. By default, **Playback Sync** follows the song position without asking for permissions. **Audio Response** is optional and measures the app’s sound after you grant macOS capture permission. Neither mode uses the microphone or camera.
 - Use **Audio Quality** to open YouTube Music’s playback settings. Available settings depend on your account.
 - The in-app Google sign-in page supports the options offered by Google. **Account Help** can open YouTube Music in Safari for passkeys. Safari and the embedded player maintain separate sessions.
 - **Block ads** filters selected ad requests and promotions and attempts to mute or skip detected in-stream ads. Some ads can still appear. Changing this setting reloads the service.

@@ -26,9 +26,9 @@ private final class WaveSampleOutput: NSObject, SCStreamOutput {
     private let latest = OSAllocatedUnfairLock(initialState: (levels: AudioBands(), time: 0.0))
     private var analysis = AudioBandAnalysis()
 
-    var levels: AudioBands {
+    var freshLevels: AudioBands? {
         latest.withLock { measurement in
-            ProcessInfo.processInfo.systemUptime - measurement.time < 0.3 ? measurement.levels : AudioBands()
+            ProcessInfo.processInfo.systemUptime - measurement.time < 0.3 ? measurement.levels : nil
         }
     }
 
@@ -104,7 +104,7 @@ final class AudioWaveMeter: NSObject, SCStreamDelegate {
     @ObservationIgnored private var generation = UUID()
     private let audioQueue = DispatchQueue(label: "UYTMusic.Visualizer.Audio", qos: .userInteractive)
 
-    var levels: AudioBands { output?.levels ?? AudioBands() }
+    var freshLevels: AudioBands? { output?.freshLevels }
 
     func update(active: Bool) async {
         let ticket = UUID()

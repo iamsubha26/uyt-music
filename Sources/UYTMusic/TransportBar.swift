@@ -142,8 +142,7 @@ struct TransportBar: View {
         .padding(.horizontal, 20)
         .frame(height: 88)
         .background {
-            TransportVisualizer(playing: syncing && track.playing && !track.muted && track.volume > 0,
-                                meter: audioMeter)
+            TransportVisualizer(playback: track, audioMeter: syncing ? audioMeter : nil)
         }
     }
 

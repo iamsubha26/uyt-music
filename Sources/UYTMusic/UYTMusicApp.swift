@@ -73,7 +73,8 @@ struct PlayerWindow: View {
                             .allowsHitTesting(!showingVisualizer && session.serviceVisible)
                         if showingVisualizer {
                             ExpandedVisualizer(playback: session.playback, audioMeter: audioMeter,
-                                               sync: enableAudioSync, syncing: visualizerSync)
+                                               enableAudioResponse: enableAudioSync,
+                                               usePlaybackSync: { visualizerSync = false }, syncing: visualizerSync)
                         } else if let error = session.pageError {
                             ContentUnavailableView {
                                 Label("YouTube Music couldn’t load", systemImage: "wifi.exclamationmark")
@@ -159,7 +160,7 @@ struct PlayerWindow: View {
             .keyboardShortcut("v", modifiers: [.command, .shift])
             .help(showingVisualizer ? "Show catalog" : "Expand visualizer")
             .contextMenu {
-                Button(visualizerSync ? "Turn Off Audio Sync" : "Enable Audio Sync") {
+                Button(visualizerSync ? "Use Playback Sync" : "Use Audio Response (Requires Permission)") {
                     if visualizerSync { visualizerSync = false }
                     else { enableAudioSync() }
                 }

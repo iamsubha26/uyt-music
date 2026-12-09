@@ -19,5 +19,19 @@ struct WebTrustChecks {
         precondition(!WebTrust.allowsArtwork(url("https://googleusercontent.com.example.org/image")))
         precondition(!WebTrust.allowsArtwork(url("https://example.org/image")))
         print("Web navigation, frame, and artwork trust checks passed.")
+        checkPlaybackClock()
+    }
+
+    static func checkPlaybackClock() {
+        var clock = PlaybackClock(position: 12, duration: 40, rate: 1.5, sampledAt: 100)
+        precondition(clock.isAdvancing)
+        precondition(clock.position(at: 100.5) == 12.75)
+        precondition(clock.position(at: 90) == 12)
+        precondition(clock.position(at: 104) == 13.875)
+        clock = PlaybackClock(position: 30, duration: 40, rate: 0, sampledAt: 105)
+        precondition(!clock.isAdvancing && clock.position(at: 110) == 30)
+        clock = PlaybackClock(position: 39.5, duration: 40, rate: 1, sampledAt: 111)
+        precondition(clock.position(at: 112) == 40)
+        print("Playback clock checks passed.")
     }
 }

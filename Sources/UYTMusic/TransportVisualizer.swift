@@ -1,8 +1,8 @@
 import SwiftUI
 
 struct TransportVisualizer: View {
-    let playing: Bool
-    let meter: AudioWaveMeter
+    let playback: Playback
+    let audioMeter: AudioWaveMeter?
     var expanded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -12,8 +12,12 @@ struct TransportVisualizer: View {
     private let coral = Color(red: 0.96, green: 0.35, blue: 0.52)
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !playing || reduceMotion)) { _ in
-            let levels = playing && !reduceMotion ? meter.levels : AudioBands()
+        let animating = playback.animatesVisualizer && !reduceMotion
+        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !animating)) { _ in
+            let measuredLevels = animating ? audioMeter?.freshLevels : nil
+            let levels = measuredLevels ?? AudioBands()
+            let progress = reduceMotion || measuredLevels != nil ? 0
+                : playback.clock.position(at: animating ? ProcessInfo.processInfo.systemUptime : playback.clock.sampledAt)
             Canvas { context, size in
                 let bounds = CGRect(origin: .zero, size: size)
                 context.fill(Path(bounds), with: .linearGradient(
@@ -32,7 +36,7 @@ struct TransportVisualizer: View {
                     colors, startPoint: .zero, endPoint: CGPoint(x: size.width, y: size.height * 0.25)
                 )
                 for layer in 0..<3 {
-                    let crest = wave(in: size, levels: levels, layer: layer)
+                    let crest = wave(in: size, levels: levels, progress: progress, layer: layer)
                     var bed = crest
                     bed.addLine(to: CGPoint(x: size.width, y: size.height))
                     bed.addLine(to: CGPoint(x: 0, y: size.height))
@@ -59,7 +63,7 @@ struct TransportVisualizer: View {
         .accessibilityHidden(true)
     }
 
-    private func wave(in size: CGSize, levels: AudioBands, layer: Int) -> Path {
+    private func wave(in size: CGSize, levels: AudioBands, progress: TimeInterval, layer: Int) -> Path {
         let offset = Double(layer)
         return Path { path in
             for sample in 0...88 {
@@ -68,9 +72,9 @@ struct TransportVisualizer: View {
                 let bass = levels.bass
                 let mids = levels.mids
                 let treble = levels.treble
-                let primary = sin(phase * (1.5 + offset * 0.28) + offset + bass * 1.35)
-                let ripple = sin(phase * 4.1 + mids * 2.4 - offset * 0.7)
-                let shimmer = sin(phase * 8.4 + treble * 3.8 + offset)
+                let primary = sin(phase * (1.5 + offset * 0.28) + offset + bass * 1.35 + progress * 1.25)
+                let ripple = sin(phase * 4.1 + mids * 2.4 - offset * 0.7 - progress * 0.66)
+                let shimmer = sin(phase * 8.4 + treble * 3.8 + offset + progress * 0.89)
                 let amplitude = expanded ? 1.34 : 1.0
                 let y = 0.39 + offset * 0.14
                     + amplitude * ( (0.09 + bass * 0.13) * primary

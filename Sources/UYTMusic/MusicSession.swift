@@ -35,6 +35,8 @@ struct Playback: Equatable {
     var duration = 0.0
     var volume = 1.0
     var muted = false
+    var clock = PlaybackClock()
+    var animatesVisualizer: Bool { playing && clock.isAdvancing && !muted && volume > 0 }
     var canGoBack = false
     var canGoForward = false
 }
@@ -239,6 +241,16 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         snapshot.duration = result["duration"] as? Double ?? 0
         snapshot.volume = result["volume"] as? Double ?? 1
         snapshot.muted = result["muted"] as? Bool ?? false
+        if snapshot.playing {
+            let rate = result["clockRate"] as? Double ?? 0
+            snapshot.clock = PlaybackClock(
+                position: snapshot.position, duration: snapshot.duration,
+                rate: rate.isFinite && rate > 0 ? rate : 0,
+                sampledAt: rate.isFinite && rate > 0 ? ProcessInfo.processInfo.systemUptime : 0
+            )
+        } else {
+            snapshot.clock = PlaybackClock(position: snapshot.position, duration: snapshot.duration)
+        }
         snapshot.canGoBack = result["previous"] as? Bool ?? false
         snapshot.canGoForward = result["next"] as? Bool ?? false
         if playback != snapshot { playback = snapshot }
@@ -474,6 +486,8 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
             title: bar?.querySelector(".title")?.textContent?.trim() || metadata?.title || "",
             artist: bar?.querySelector(".byline")?.textContent?.trim() || metadata?.artist || "",
             playing: !media.paused && !media.ended,
+            clockRate: !media.paused && !media.ended && !media.seeking && media.readyState >= 3
+                ? media.playbackRate : 0,
             duration: Number.isFinite(media.duration) ? media.duration : 0,
             position: Number.isFinite(media.currentTime) ? media.currentTime : 0,
             volume: media.volume, muted: media.muted,
