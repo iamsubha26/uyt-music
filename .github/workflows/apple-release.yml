@@ -27,6 +27,7 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "$GITHUB_REF_NAME" = "v$version"
           ./scripts/check-release.sh
+          node scripts/test-catalog.mjs
 
   release:
     needs: verify

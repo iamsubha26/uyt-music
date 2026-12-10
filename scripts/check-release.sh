@@ -14,5 +14,5 @@ fi
 
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
-CLANG_MODULE_CACHE_PATH="$scratch/clang-cache" swiftc Sources/UYTMusic/{WebTrust,PlaybackClock}.swift scripts/WebTrustChecks.swift -o "$scratch/web-trust-checks"
+CLANG_MODULE_CACHE_PATH="$scratch/clang-cache" swiftc Sources/UYTMusic/{WebTrust,PlaybackClock,CatalogRefresh}.swift scripts/WebTrustChecks.swift -o "$scratch/web-trust-checks"
 "$scratch/web-trust-checks"

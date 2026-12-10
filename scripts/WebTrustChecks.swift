@@ -20,6 +20,7 @@ struct WebTrustChecks {
         precondition(!WebTrust.allowsArtwork(url("https://example.org/image")))
         print("Web navigation, frame, and artwork trust checks passed.")
         checkPlaybackClock()
+        checkCatalogRefresh()
     }
 
     static func checkPlaybackClock() {
@@ -34,4 +35,24 @@ struct WebTrustChecks {
         precondition(clock.position(at: 112) == 40)
         print("Playback clock checks passed.")
     }
+    static func checkCatalogRefresh() {
+        var refresh = CatalogRefresh()
+        precondition(refresh.shouldScan(revision: 0, now: 10))
+        precondition(refresh.shouldPublish(isEmpty: false, now: 10))
+        precondition(!refresh.shouldScan(revision: 1, now: 10.1))
+        precondition(refresh.shouldScan(revision: 1, now: 10.85))
+        precondition(!refresh.shouldPublish(isEmpty: true, now: 10.85))
+        precondition(refresh.shouldScan(revision: 1, now: 12))
+        precondition(!refresh.shouldPublish(isEmpty: true, now: 12))
+        precondition(refresh.shouldScan(revision: 1, now: 13))
+        precondition(refresh.shouldPublish(isEmpty: true, now: 13))
+        precondition(!refresh.shouldScan(revision: 1, now: 15))
+        precondition(refresh.shouldScan(revision: 1, now: 28))
+        refresh.invalidate()
+        precondition(refresh.shouldScan(revision: 1, now: 28.1))
+        refresh.retrySoon()
+        precondition(refresh.shouldScan(revision: 1, now: 29))
+        print("Live catalog refresh checks passed.")
+    }
+
 }

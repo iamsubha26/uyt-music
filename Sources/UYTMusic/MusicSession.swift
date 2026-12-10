@@ -49,6 +49,7 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
     private var ruleList: WKContentRuleList?
     private var started = false
+    @ObservationIgnored private var monitorTask: Task<Void, Never>?
     private var initialNavigationPending = false
     private var lastRequestedURL = home
     private var signInRecovery: Task<Void, Never>?
@@ -60,13 +61,18 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     var catalog: CatalogSnapshot?
     var showService = false
     private var catalogURL: URL?
-    private var catalogRetryAt = Date.distantPast
+    private var openedCatalogItem: CatalogItem?
+    @ObservationIgnored private var catalogRefresh = CatalogRefresh()
+    @ObservationIgnored private var documentGeneration: UInt64 = 0
+    @ObservationIgnored private var synchronizing = false
 
     var catalogTitle: String {
         let url = currentURL?.path == "/watch" ? catalogURL : currentURL
-        if let page = libraryPage(at: url) { return page == .home ? "Listen Now" : page.rawValue }
+        if let page = libraryPage(at: url) { return page.rawValue }
         if url?.path == "/search" { return "Search Results" }
+        if url?.path == "/new_releases" { return "New Releases" }
         if let title = catalog?.title, !title.isEmpty { return title }
+        if let item = openedCatalogItem, item.url == url { return item.title }
         return "Music"
     }
 
@@ -90,7 +96,20 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView.uiDelegate = self
     }
 
-    func start() async {
+    func startMonitoring() {
+        guard monitorTask == nil else { return }
+        monitorTask = Task { [weak self] in
+            await self?.start()
+            while !Task.isCancelled {
+                guard self != nil else { return }
+                await self?.synchronize()
+                do { try await Task.sleep(for: .milliseconds(850)) }
+                catch { return }
+            }
+        }
+    }
+
+    private func start() async {
         guard !started else { return }
         started = true
         initialNavigationPending = true
@@ -141,12 +160,26 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         url.path = page.path
         if page == .likes { url.queryItems = [URLQueryItem(name: "list", value: "LM")] }
         guard let target = url.url else { return }
-        if webView.url == target { return }
+        if webView.url == target {
+            requestCatalogSync()
+            return
+        }
         Task {
             if WebTrust.isMusic(webView.url), !loading,
                let clicked = try? await script(Self.followLink, arguments: ["target": target.absoluteString]) as? Bool,
                clicked { return }
             load(target)
+        }
+    }
+
+    func openNewReleases() {
+        showService = false
+        guard let url = URL(string: "/new_releases", relativeTo: Self.home)?.absoluteURL else { return }
+        Task {
+            if WebTrust.isMusic(webView.url),
+               let clicked = try? await script(Self.followLink, arguments: ["target": url.absoluteString]) as? Bool,
+               clicked { return }
+            load(url)
         }
     }
 
@@ -175,6 +208,7 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func openCatalogItem(_ item: CatalogItem) {
         guard WebTrust.isMusic(item.url) else { return }
+        if item.kind != .song { openedCatalogItem = item }
         Task {
             if let clicked = try? await script(Self.followLink, arguments: ["target": item.url.absoluteString]) as? Bool,
                clicked { return }
@@ -182,27 +216,33 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
-    private func refreshCatalog(_ url: URL) async {
+    func requestCatalogSync() {
+        catalogRefresh.invalidate()
+        Task { await synchronize() }
+    }
+
+    private func refreshCatalog(_ url: URL, generation: UInt64) async {
         guard url.path != "/watch", !showService else { return }
-        if url != catalogURL {
-            catalogURL = url
-            catalog = nil
-            catalogRetryAt = .now.addingTimeInterval(0.45)
+        let revision = (try? await script(MusicCatalog.revision)) as? Int
+        guard documentGeneration == generation, webView.url == url, !loading, !showService,
+              catalogRefresh.shouldScan(revision: revision, now: ProcessInfo.processInfo.systemUptime) else { return }
+        let payload = (try? await script(MusicCatalog.read)) as? String
+        guard documentGeneration == generation, webView.url == url, !loading, !showService else { return }
+        guard let payload, let result = try? JSONDecoder().decode(CatalogSnapshot.self, from: Data(payload.utf8)) else {
+            catalogRefresh.retrySoon()
+            return
         }
-        guard Date.now >= catalogRetryAt else { return }
-        catalogRetryAt = .now.addingTimeInterval(1)
-        guard let json = try? await script(MusicCatalog.read) as? String,
-              let result = try? JSONDecoder().decode(CatalogSnapshot.self, from: Data(json.utf8)),
-              webView.url == url else { return }
-        if !result.items.isEmpty {
-            if catalog != result { catalog = result }
-            catalogRetryAt = .now.addingTimeInterval(8)
-        } else if catalog == nil {
+        if catalogRefresh.shouldPublish(isEmpty: result.isEmpty, now: ProcessInfo.processInfo.systemUptime),
+           catalog != result {
             catalog = result
         }
     }
 
-    private func load(_ target: URL) { load(URLRequest(url: target)) }
+    private func load(_ target: URL) {
+        let policy: URLRequest.CachePolicy = WebTrust.isMusic(target) && target.path != "/watch"
+            ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy
+        load(URLRequest(url: target, cachePolicy: policy))
+    }
 
     private func load(_ request: URLRequest) {
         guard let target = request.url else { return }
@@ -224,15 +264,31 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     func goForward() { webView.goForward() }
 
     func synchronize() async {
-        currentURL = webView.url
+        guard !synchronizing else { return }
+        synchronizing = true
+        defer { synchronizing = false }
+        let navigatedURL = webView.url
+        let generation = documentGeneration
+        currentURL = navigatedURL
         canGoBack = webView.canGoBack
         canGoForward = webView.canGoForward
         guard !loading else { return }
-        guard WebTrust.isMusic(currentURL) else {
+        guard let navigatedURL, WebTrust.isMusic(navigatedURL) else {
             if playback != Playback() { playback = Playback() }
             return
         }
-        guard let result = try? await script(Self.readPlayback) as? [String: Any] else { return }
+        if navigatedURL.path != "/watch", !showService, navigatedURL != catalogURL {
+            catalogURL = navigatedURL
+            catalog = nil
+            catalogRefresh.invalidate()
+        }
+        let result = (try? await script(Self.readPlayback)) as? [String: Any]
+        guard documentGeneration == generation, webView.url == navigatedURL, !loading else { return }
+        if let result { updatePlayback(result) }
+        await refreshCatalog(navigatedURL, generation: generation)
+    }
+
+    private func updatePlayback(_ result: [String: Any]) {
         var snapshot = Playback()
         snapshot.title = result["title"] as? String ?? ""
         snapshot.artist = result["artist"] as? String ?? ""
@@ -254,7 +310,6 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         snapshot.canGoBack = result["previous"] as? Bool ?? false
         snapshot.canGoForward = result["next"] as? Bool ?? false
         if playback != snapshot { playback = snapshot }
-        if let currentURL { await refreshCatalog(currentURL) }
     }
 
     enum AudioQualitySettingsResult: String {
@@ -349,10 +404,18 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         signInRecovery?.cancel()
-        catalogRetryAt = .distantPast
+        documentGeneration &+= 1
+        catalogRefresh.invalidate()
         playback = Playback()
         loading = true
         pageError = nil
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if let url = webView.url, url.path != "/watch" {
+            catalogURL = nil
+            catalog = nil
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -360,7 +423,10 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         currentURL = webView.url
         guard let currentURL else { return }
         lastRequestedURL = currentURL
-        guard WebTrust.isSignInRedirect(currentURL) else { return }
+        guard WebTrust.isSignInRedirect(currentURL) else {
+            Task { await synchronize() }
+            return
+        }
         signInRecovery = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(4)) }
             catch { return }

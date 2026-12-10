@@ -17,6 +17,7 @@ jobs:
         with:
           persist-credentials: false
       - run: ./scripts/check-release.sh
+      - run: node scripts/test-catalog.mjs
       - name: Build and verify the development bundle
         run: |
           ./scripts/build-app.sh

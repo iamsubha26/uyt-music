@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import WebKit
 
@@ -6,16 +7,24 @@ typealias ViewState<Value> = SwiftUI.State<Value>
 
 @main
 struct UYTMusicApp: App {
+    @NSApplicationDelegateAdaptor(PlayerAppDelegate.self) private var appDelegate
     @ViewState private var session = MusicSession()
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
         Window("UYT Music", id: "main") {
             PlayerWindow(session: session)
                 .frame(minWidth: 880, minHeight: 560)
+                .onAppear {
+                    appDelegate.reopenMainWindow = { openWindow(id: "main") }
+                }
         }
         .defaultSize(width: 1240, height: 790)
         .commands {
             CommandMenu("Playback") {
+                Button("Show Mini Player") { openWindow(id: "mini-player") }
+                    .keyboardShortcut("m", modifiers: [.command, .shift])
+                Divider()
                 Button(session.playback.playing ? "Pause" : "Play") { session.togglePlay() }
                     .keyboardShortcut("p", modifiers: [.command, .shift])
                 Button("Previous Track") { session.skip(forward: false) }
@@ -26,6 +35,40 @@ struct UYTMusicApp: App {
                     .keyboardShortcut(.rightArrow, modifiers: [.command, .shift])
             }
         }
+
+        Window("UYT Mini Player", id: "mini-player") {
+            MiniPlayer(session: session)
+        }
+        .defaultSize(width: 448, height: 310)
+        .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentSize)
+
+        MenuBarExtra("UYT Music", systemImage: "waveform") {
+            Button("Show UYT Music") { openWindow(id: "main") }
+            Button("Show Mini Player") { openWindow(id: "mini-player") }
+            Divider()
+            Button(session.playback.playing ? "Pause" : "Play") { session.togglePlay() }
+                .disabled(session.playback.title.isEmpty && session.playback.duration <= 0)
+            Button("Previous Track") { session.skip(forward: false) }
+                .disabled(!session.playback.canGoBack)
+            Button("Next Track") { session.skip(forward: true) }
+                .disabled(!session.playback.canGoForward)
+            Divider()
+            Button("Quit UYT Music") { NSApplication.shared.terminate(nil) }
+        }
+    }
+}
+
+@MainActor
+final class PlayerAppDelegate: NSObject, NSApplicationDelegate {
+    var reopenMainWindow: (() -> Void)?
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard !hasVisibleWindows, let reopenMainWindow else { return true }
+        reopenMainWindow()
+        return false
     }
 }
 
@@ -35,6 +78,7 @@ struct PlayerWindow: View {
     let session: MusicSession
     @ViewState private var query = ""
     @FocusState private var searchFocused: Bool
+    @Environment(\.openWindow) private var openWindow
     @ViewState private var showingPasskeyOptions = false
     @ViewState private var showingVisualizer = false
     @ViewState private var audioMeter = AudioWaveMeter()
@@ -89,9 +133,11 @@ struct PlayerWindow: View {
                         } else if !session.serviceVisible {
                             NativeCatalogView(
                                 title: session.catalogTitle,
-                                items: session.catalog?.items ?? [],
+                                sections: session.catalog?.sections ?? [],
+                                isHome: session.selectedPage == .home,
                                 isLoading: session.catalogLoading,
                                 open: session.openCatalogItem,
+                                openNewReleases: session.openNewReleases,
                                 showService: { session.showService = true }
                             )
                             .id(session.catalogTitle)
@@ -116,12 +162,14 @@ struct PlayerWindow: View {
         }
         .onDisappear { Task { await audioMeter.update(active: false) } }
         .task {
-            await session.start()
-            while !Task.isCancelled {
-                await session.synchronize()
-                do { try await Task.sleep(for: .milliseconds(850)) }
-                catch { break }
-            }
+            session.startMonitoring()
+            session.requestCatalogSync()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            session.requestCatalogSync()
+        }
+        .onChange(of: session.showService) {
+            if !session.showService { session.requestCatalogSync() }
         }
     }
 
@@ -152,6 +200,8 @@ struct PlayerWindow: View {
             .background(.white.opacity(0.08), in: .rect(cornerRadius: 8))
             .frame(maxWidth: 360)
             Spacer()
+            Button("Show Mini Player", systemImage: "pip") { openWindow(id: "mini-player") }
+                .help("Show Mini Player (⇧⌘M)")
             Button(showingVisualizer ? "Show Catalog" : "Expand Visualizer",
                    systemImage: showingVisualizer ? "rectangle.compress.vertical" : "waveform") {
                 showingVisualizer.toggle()
@@ -218,7 +268,7 @@ struct PlayerSidebar: View {
             ForEach(LibraryPage.allCases, id: \.self) { page in
                 let selected = session.selectedPage == page
                 Button { session.open(page) } label: {
-                    Label(page == .home ? "Listen Now" : page.rawValue, systemImage: page.icon)
+                    Label(page.rawValue, systemImage: page.icon)
                         .font(.system(.body, weight: selected ? .semibold : .regular))
                         .foregroundStyle(selected ? uytAccent : Color.primary)
                         .frame(maxWidth: .infinity, alignment: .leading)
