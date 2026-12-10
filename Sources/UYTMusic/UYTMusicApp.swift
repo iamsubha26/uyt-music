@@ -63,6 +63,17 @@ struct UYTMusicApp: App {
 final class PlayerAppDelegate: NSObject, NSApplicationDelegate {
     var reopenMainWindow: (() -> Void)?
 
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard let application = notification.object as? NSApplication else { return }
+        if application.activationPolicy() != .regular {
+            application.setActivationPolicy(.regular)
+        }
+        if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let icon = NSImage(contentsOf: iconURL) {
+            application.applicationIconImage = icon
+        }
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
