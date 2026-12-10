@@ -68,7 +68,8 @@ final class PlayerAppDelegate: NSObject, NSApplicationDelegate {
         if application.activationPolicy() != .regular {
             application.setActivationPolicy(.regular)
         }
-        if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+        if let iconFile = Bundle.main.object(forInfoDictionaryKey: "CFBundleIconFile") as? String,
+           let iconURL = Bundle.main.url(forResource: iconFile, withExtension: nil),
            let icon = NSImage(contentsOf: iconURL) {
             application.applicationIconImage = icon
         }

@@ -9,7 +9,8 @@ swiftc -O -parse-as-library \
     -target "$(uname -m)-apple-macosx14.0" \
     Sources/UYTMusic/*.swift -o "$app/Contents/MacOS/UYTMusic"
 cp scripts/Info.plist "$app/Contents/Info.plist"
-cp assets/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+cp assets/AppIcon.icns "$app/Contents/Resources/MusicNote.icns"
+rm -f "$app/Contents/Resources/AppIcon.icns"
 if [[ -n "${SIGNING_IDENTITY:-}" ]]; then
     [[ "$SIGNING_IDENTITY" == "Developer ID Application: "* ]] || {
         echo "Release signing requires a Developer ID Application identity." >&2
