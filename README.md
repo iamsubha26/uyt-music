@@ -33,7 +33,6 @@ The screenshots show the current source build. The downloadable release may have
 | **Music visualizer** | Enjoy a colorful transport bar and an expanded visualizer. **Playback Sync** follows track position and requires no capture permission. **Audio Response** optionally uses macOS capture permission to measure the app’s own audio. Both modes run without a microphone or camera. |
 | **Audio quality** | Open YouTube Music’s playback settings from **Audio Quality**. Available quality options depend on the account and service. |
 | **Google sign-in and passkey help** | Sign in with the options Google offers in the app. **Account Help** can open YouTube Music in Safari for passkeys. Safari and the embedded player use separate sessions. |
-| **Optional ad filtering** | The **Block ads** setting filters selected requests and promotions and attempts to mute or skip detected in-stream ads. Some ads may still appear. Changing the setting reloads the service. |
 
 ## Install on a Mac
 

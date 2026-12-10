@@ -292,16 +292,6 @@ struct PlayerSidebar: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
             Spacer()
-            if session.blockedAds, let filterError = session.filterError {
-                Text(filterError).font(.caption).foregroundStyle(.secondary)
-            }
-            Toggle("Block ads", isOn: Binding(
-                get: { session.blockedAds },
-                set: session.setBlocking
-            ))
-            .toggleStyle(.switch)
-            .controlSize(.small)
-            .help("Filter ad requests and promotions. Changing this setting reloads YouTube Music.")
         }
         .padding(16)
         .frame(width: 188)

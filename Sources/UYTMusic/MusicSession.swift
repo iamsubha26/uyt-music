@@ -47,16 +47,11 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     private static let home = URL(string: "https://music.youtube.com/")!
     private static let world = WKContentWorld.world(name: "CurrentPlayback")
     let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
-    private var ruleList: WKContentRuleList?
-    private var started = false
     @ObservationIgnored private var monitorTask: Task<Void, Never>?
-    private var initialNavigationPending = false
     private var lastRequestedURL = home
     private var signInRecovery: Task<Void, Never>?
     var loading = true
     var pageError: String?
-    var filterError: String?
-    var blockedAds = UserDefaults.standard.object(forKey: "blockAds") as? Bool ?? true
     var playback = Playback()
     var catalog: CatalogSnapshot?
     var showService = false
@@ -98,8 +93,8 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func startMonitoring() {
         guard monitorTask == nil else { return }
+        load(lastRequestedURL)
         monitorTask = Task { [weak self] in
-            await self?.start()
             while !Task.isCancelled {
                 guard self != nil else { return }
                 await self?.synchronize()
@@ -107,51 +102,6 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
                 catch { return }
             }
         }
-    }
-
-    private func start() async {
-        guard !started else { return }
-        started = true
-        initialNavigationPending = true
-        do {
-            ruleList = try await WKContentRuleListStore.default().compileContentRuleList(
-                forIdentifier: "CurrentAds1", encodedContentRuleList: Self.adRules
-            )
-            if ruleList == nil { filterError = "Network filtering is unavailable. Playback filtering is still active." }
-        } catch {
-            filterError = "Network filtering is unavailable. Playback filtering is still active."
-        }
-        applyFilter()
-        initialNavigationPending = false
-        load(lastRequestedURL)
-    }
-
-    func setBlocking(_ enabled: Bool) {
-        guard enabled != blockedAds else { return }
-        blockedAds = enabled
-        UserDefaults.standard.set(enabled, forKey: "blockAds")
-        applyFilter()
-        guard !initialNavigationPending else { return }
-        Task {
-            if !enabled, WebTrust.isMusic(webView.url) {
-                _ = try? await script("globalThis.stopUYTAdFilter?.();")
-            }
-            reload()
-        }
-    }
-
-    private func applyFilter() {
-        let controller = webView.configuration.userContentController
-        controller.removeAllContentRuleLists()
-        controller.removeAllUserScripts()
-        guard blockedAds else { return }
-        if let ruleList { controller.add(ruleList) }
-        controller.addUserScript(WKUserScript(
-            source: InStreamAdFilter.script,
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: true,
-            in: Self.world
-        ))
     }
 
     func open(_ page: LibraryPage) {
@@ -247,7 +197,6 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     private func load(_ request: URLRequest) {
         guard let target = request.url else { return }
         lastRequestedURL = target
-        guard !initialNavigationPending else { return }
         pageError = nil
         loading = true
         webView.load(request)
@@ -560,120 +509,4 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
             previous: !!queueButton(false), next: !!queueButton(true)
         };
         """
-
-    static let adRules = #"""
-        [
-          {
-            "trigger": {
-              "url-filter": ".*",
-              "if-top-url": [
-                "^https://music\\.youtube\\.com/"
-              ]
-            },
-            "action": {
-              "type": "css-display-none",
-              "selector": "ytmusic-mealbar-promo-renderer, ytmusic-in-player-ad-layout-renderer, ytd-display-ad-renderer, #player-ads"
-            }
-          },
-          {
-            "trigger": {
-              "url-filter": "^https?://doubleclick\\.net/",
-              "if-top-url": [
-                "^https://music\\.youtube\\.com/"
-              ]
-            },
-            "action": {
-              "type": "block"
-            }
-          },
-          {
-            "trigger": {
-              "url-filter": "^https?://[a-z0-9.-]+\\.doubleclick\\.net/",
-              "if-top-url": [
-                "^https://music\\.youtube\\.com/"
-              ]
-            },
-            "action": {
-              "type": "block"
-            }
-          },
-          {
-            "trigger": {
-              "url-filter": "^https?://googlesyndication\\.com/",
-              "if-top-url": [
-                "^https://music\\.youtube\\.com/"
-              ]
-            },
-            "action": {
-              "type": "block"
-            }
-          },
-          {
-            "trigger": {
-              "url-filter": "^https?://[a-z0-9.-]+\\.googlesyndication\\.com/",
-              "if-top-url": [
-                "^https://music\\.youtube\\.com/"
-              ]
-            },
-            "action": {
-              "type": "block"
-            }
-          },
-          {
-            "trigger": {
-              "url-filter": "^https?://googleadservices\\.com/",
-              "if-top-url": [
-                "^https://music\\.youtube\\.com/"
-              ]
-            },
-            "action": {
-              "type": "block"
-            }
-          },
-          {
-            "trigger": {
-              "url-filter": "^https?://[a-z0-9.-]+\\.googleadservices\\.com/",
-              "if-top-url": [
-                "^https://music\\.youtube\\.com/"
-              ]
-            },
-            "action": {
-              "type": "block"
-            }
-          },
-          {
-            "trigger": {
-              "url-filter": "^https?://[a-z0-9.-]+\\.youtube\\.com/api/stats/ads",
-              "if-top-url": [
-                "^https://music\\.youtube\\.com/"
-              ]
-            },
-            "action": {
-              "type": "block"
-            }
-          },
-          {
-            "trigger": {
-              "url-filter": "^https?://[a-z0-9.-]+\\.youtube\\.com/pagead/",
-              "if-top-url": [
-                "^https://music\\.youtube\\.com/"
-              ]
-            },
-            "action": {
-              "type": "block"
-            }
-          },
-          {
-            "trigger": {
-              "url-filter": "^https?://[a-z0-9.-]+\\.youtube\\.com/ptracking",
-              "if-top-url": [
-                "^https://music\\.youtube\\.com/"
-              ]
-            },
-            "action": {
-              "type": "block"
-            }
-          }
-        ]
-        """#
 }
